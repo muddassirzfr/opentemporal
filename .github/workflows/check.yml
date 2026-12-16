@@ -1,4 +1,4 @@
-name: Check Temporal workflows
+name: OpenTemporal agent CI
 on: [push, pull_request]
 
 permissions:

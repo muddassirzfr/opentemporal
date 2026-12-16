@@ -23,6 +23,9 @@ export interface ScenarioResult {
   violations: Violation[];
 }
 
+const logger = new DefaultLogger('ERROR');
+Runtime.install({ logger });
+
 async function findTemporalCli(): Promise<string | undefined> {
   if (process.env.TEMPORAL_CLI) {
     const path = resolve(process.env.TEMPORAL_CLI);
@@ -48,14 +51,12 @@ export async function runChecks(config: Config, compiledWorkflowPath?: string): 
   const { createFixture } = await import(pathToFileURL(config.fixtures).href);
   if (typeof createFixture !== 'function') throw new Error('The fixture module must export createFixture(scenario).');
 
-  const logger = new DefaultLogger('ERROR');
-  Runtime.install({ logger });
   const workflowBundle = await bundleWorkflowCode({
     workflowsPath: await realpath(workflowsPath),
     logger,
     webpackConfigHook: (webpack) => {
       if (compiledWorkflowPath && webpack.resolve?.modules) {
-        // The generated module lives outside the project and needs the checker's SDK.
+        // The generated module lives outside the project and needs to resolve the Temporal SDK.
         const sdkPackage = createRequire(import.meta.url).resolve('@temporalio/workflow/package.json');
         webpack.resolve.modules.push(resolve(sdkPackage, '../../..'));
       }
@@ -75,7 +76,7 @@ export async function runChecks(config: Config, compiledWorkflowPath?: string): 
   try {
     const results: ScenarioResult[] = [];
     for (const scenario of config.scenarios) {
-      const fixture: Fixture = await createFixture(scenario);
+      const fixture: Fixture = await createFixture(structuredClone(scenario));
       if (!fixture?.activities || typeof fixture.activities !== 'object' || typeof fixture.verify !== 'function'
         || Object.values(fixture.activities).some((mock) => typeof mock !== 'function')) {
         throw new Error(`[${scenario.name}] createFixture must return an activities map and a verify(outcome) function.`);
@@ -91,7 +92,7 @@ export async function runChecks(config: Config, compiledWorkflowPath?: string): 
         attempts.push(attempt);
         if (!Object.hasOwn(fixture.activities, activity)) {
           violations.push({ activity, rule: 'MISSING_MOCK', message: 'Provide a mock implementation for this Activity.' });
-          throw ApplicationFailure.nonRetryable('Missing checker mock', 'CheckerMissingMock');
+          throw ApplicationFailure.nonRetryable('Missing Activity mock', 'OpenTemporalMissingMock');
         }
         const fault = scenario.fault;
         const inject = activity === fault.activity && ++targetCalls === fault.call;

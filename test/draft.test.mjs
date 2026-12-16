@@ -20,6 +20,12 @@ const { workflows: { refundOrder } } = JSON.parse(
 const graph = { version: 1, workflows: { refundOrder } };
 
 async function requestDraft(t, prompt, reply, exitCode = 0, existing) {
+  return runModelCommand(t, [reply], exitCode, ({ output }) => [
+    'draft', join(example, prompt), join(example, 'activity-catalog.json'), '--out', output,
+  ], existing);
+}
+
+async function runModelCommand(t, replies, exitCode, makeArgs, existing) {
   const directory = await mkdtemp(join(tmpdir(), 'draft-cli-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const output = join(directory, 'draft.json');
@@ -35,6 +41,11 @@ async function requestDraft(t, prompt, reply, exitCode = 0, existing) {
       authorization: request.headers.authorization,
       payload: JSON.parse(Buffer.concat(chunks).toString()),
     });
+    const reply = replies[requests.length - 1];
+    if (!reply) {
+      response.writeHead(500).end();
+      return;
+    }
     response.setHeader('Content-Type', 'application/json');
     response.end(JSON.stringify({
       status: 'completed',
@@ -48,7 +59,7 @@ async function requestDraft(t, prompt, reply, exitCode = 0, existing) {
   await once(server, 'listening');
   t.after(() => new Promise((resolve) => server.close(resolve)));
 
-  const args = [cli, 'draft', join(example, prompt), join(example, 'activity-catalog.json'), '--out', output, '--json'];
+  const args = [cli, ...await makeArgs({ directory, output }), '--json'];
   const options = {
     env: {
       ...process.env,
@@ -57,7 +68,7 @@ async function requestDraft(t, prompt, reply, exitCode = 0, existing) {
       OPENAI_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`,
       OPENAI_MODEL: 'test-model',
     },
-    timeout: 15_000,
+    timeout: 45_000,
   };
   const result = exitCode ? await exec(process.execPath, args, options).catch((error) => {
     assert.equal(error.code, exitCode, error.stderr);
@@ -129,31 +140,49 @@ test('a saved draft with a missing idempotency key fails the real Temporal check
   });
 });
 
-test('a graph that reschedules with a new key compiles and is rejected after issuing two refunds', async (t) => {
-  const unsafe = structuredClone(graph);
-  const { start, states } = unsafe.workflows.refundOrder;
+function rescheduledRefund(retryPrefix) {
+  const candidate = structuredClone(graph);
+  const { start, states } = candidate.workflows.refundOrder;
   states.retryRefund = structuredClone(states[start]);
   states[start].onFailure = 'retryRefund';
-  states.retryRefund.args[0].object.idempotencyKey.prefix = 'retry:';
-  const { output, directory } = await requestDraft(t, 'requirements.md', { status: 'graph', graph: unsafe });
+  states.retryRefund.args[0].object.idempotencyKey.prefix = retryPrefix;
+  return candidate;
+}
 
+async function singleAttemptRefundSuite(directory) {
   const config = JSON.parse(await readFile(suite, 'utf8'));
   const catalog = JSON.parse(await readFile(resolve(example, config.activityCatalog), 'utf8'));
+  const fixtures = await readFile(resolve(example, config.fixtures), 'utf8');
   // A single attempt per scheduling makes the graph's explicit retry edge run.
   catalog.activities.issueRefund.retry.maximumAttempts = 1;
   config.activityCatalog = 'activity-catalog.json';
-  config.fixtures = resolve(example, config.fixtures);
+  config.fixtures = 'fixtures.mjs';
   const scenarioFile = join(directory, 'workflow-check.json');
-  await writeFile(join(directory, config.activityCatalog), JSON.stringify(catalog));
-  await writeFile(scenarioFile, JSON.stringify(config));
+  const files = new Map([
+    [scenarioFile, JSON.stringify(config)],
+    [join(directory, config.activityCatalog), JSON.stringify(catalog)],
+    [join(directory, config.fixtures), fixtures],
+  ]);
+  await Promise.all([...files].map(([path, content]) => writeFile(path, content)));
+  return { scenarioFile, files };
+}
+
+function assertDuplicateRefund({ violations }) {
+  assert.ok(violations.some(({ activity, rule }) => activity === 'issueRefund' && rule === 'IDEMPOTENCY_KEY_CHANGED'));
+  assert.ok(violations.some(({ activity, rule, message }) =>
+    activity === 'issueRefund' && rule === 'FIXTURE_ASSERTION' && message.includes('Expected one provider refund; observed 2.')));
+}
+
+test('a graph that reschedules with a new key compiles and is rejected after issuing two refunds', async (t) => {
+  const unsafe = rescheduledRefund('retry:');
+  const { output, directory } = await requestDraft(t, 'requirements.md', { status: 'graph', graph: unsafe });
+  const { scenarioFile } = await singleAttemptRefundSuite(directory);
 
   await exec(process.execPath, [cli, 'compile', output, scenarioFile], { timeout: 15_000 });
   await assert.rejects(exec(process.execPath, [cli, 'check', scenarioFile, '--graph', output, '--json'], { timeout: 45_000 }), (error) => {
     assert.equal(error.code, 1, error.stderr);
     const [scenario] = JSON.parse(error.stdout).scenarios;
-    assert.ok(scenario.violations.some(({ activity, rule }) => activity === 'issueRefund' && rule === 'IDEMPOTENCY_KEY_CHANGED'));
-    assert.ok(scenario.violations.some(({ activity, rule, message }) =>
-      activity === 'issueRefund' && rule === 'FIXTURE_ASSERTION' && message.includes('Expected one provider refund; observed 2.')));
+    assertDuplicateRefund(scenario);
     return true;
   });
 });
@@ -164,4 +193,57 @@ test('draft preserves an existing graph without contacting the model', async (t)
   assert.equal(requests.length, 0);
   assert.match(stderr, /already exists/);
   assert.equal(await readFile(output, 'utf8'), original);
+});
+
+test('author repairs a duplicate refund using check feedback and the same developer files', async (t) => {
+  const unsafe = rescheduledRefund('retry:');
+  const repaired = rescheduledRefund('refund:');
+  let developerFiles;
+  const { output, stdout, requests } = await runModelCommand(t, [
+    { status: 'graph', graph: unsafe },
+    { status: 'graph', graph: repaired },
+  ], 0, async ({ directory, output }) => {
+    const { scenarioFile, files } = await singleAttemptRefundSuite(directory);
+    developerFiles = files;
+    return ['author', join(example, 'behavior-prompt.md'), scenarioFile, '--out', output];
+  });
+  assert.equal(requests.length, 2);
+  const [initial, revision] = requests.map(({ payload }) => JSON.parse(payload.input));
+  assert.deepEqual(initial.workflowExports, ['refundOrder']);
+  assert.deepEqual(revision.catalog, initial.catalog);
+  assert.deepEqual(revision.revision.graph, unsafe);
+  assertDuplicateRefund(revision.revision.diagnostics.scenarios[0]);
+  assert.deepEqual(Object.keys(revision).sort(), ['catalog', 'requirements', 'revision', 'workflowExports']);
+  const report = JSON.parse(stdout);
+  assert.equal(report.status, 'passed');
+  assert.equal(report.attempts.length, 2);
+  assertDuplicateRefund(report.attempts[0].scenarios[0]);
+  assert.deepEqual(report.attempts[1].scenarios[0].violations, []);
+  assert.deepEqual(JSON.parse(await readFile(output, 'utf8')), repaired);
+  for (const [path, contents] of developerFiles) assert.equal(await readFile(path, 'utf8'), contents);
+});
+
+test('author stops at the attempt limit and leaves the output path empty', async (t) => {
+  const unsafe = rescheduledRefund('retry:');
+  const { output, stdout, requests } = await runModelCommand(t, [{ status: 'graph', graph: unsafe }], 1,
+    async ({ directory, output }) => {
+      const { scenarioFile } = await singleAttemptRefundSuite(directory);
+      return ['author', join(example, 'behavior-prompt.md'), scenarioFile, '--out', output, '--max-attempts', '1'];
+    });
+  assert.equal(requests.length, 1);
+  const report = JSON.parse(stdout);
+  assert.equal(report.status, 'attempt-limit');
+  assert.equal(report.limit, 1);
+  assertDuplicateRefund(report.attempts[0].scenarios[0]);
+  await assert.rejects(readFile(output), { code: 'ENOENT' });
+});
+
+test('author stops to ask for a business decision without saving a graph', async (t) => {
+  const question = 'Should the workflow surface terminal failure or complete without a receipt?';
+  const { output, stdout, requests } = await runModelCommand(t, [
+    { status: 'clarification', questions: [question] },
+  ], 3, ({ output }) => ['author', join(example, 'needs-clarification.md'), suite, '--out', output]);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(JSON.parse(stdout), { status: 'clarification', questions: [question], attempts: [] });
+  await assert.rejects(readFile(output), { code: 'ENOENT' });
 });

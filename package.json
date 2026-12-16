@@ -1,11 +1,11 @@
 {
-  "name": "temporal-workflow-checker",
+  "name": "opentemporal",
   "version": "0.1.0",
-  "description": "Check Temporal TypeScript workflows for unsafe retries and missing recovery paths.",
+  "description": "OpenTemporal is an agent that drafts, tests, and repairs Temporal TypeScript workflows.",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "temporal-workflow-checker": "dist/cli.js"
+    "opentemporal": "dist/cli.js"
   },
   "files": [
     "dist",

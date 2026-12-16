@@ -69,7 +69,10 @@ const config = z.strictObject({
 
 export type ActivityContracts = Record<string, z.output<typeof activity>>;
 export type ActivityCatalog = z.output<typeof activityCatalog>;
-export type Config = Omit<z.output<typeof config>, 'activities' | 'activityCatalog'> & { activities: ActivityContracts };
+export type Config = Omit<z.output<typeof config>, 'activities' | 'activityCatalog'> & {
+  activities: ActivityContracts;
+  catalog?: ActivityCatalog;
+};
 export type Scenario = Config['scenarios'][number];
 
 export async function loadActivityCatalog(filename: string): Promise<ActivityCatalog> {
@@ -80,7 +83,8 @@ export async function loadConfig(filename: string): Promise<Config> {
   const { activityCatalog: catalogPath, activities: inlineActivities, ...value } =
     config.parse(JSON.parse(await readFile(filename, 'utf8')));
   const directory = dirname(resolve(filename));
-  const activities = catalogPath ? (await loadActivityCatalog(resolve(directory, catalogPath))).activities : inlineActivities!;
+  const catalog = catalogPath ? await loadActivityCatalog(resolve(directory, catalogPath)) : undefined;
+  const activities = catalog?.activities ?? inlineActivities!;
   for (const scenario of value.scenarios) {
     if (!Object.hasOwn(activities, scenario.fault.activity)) {
       throw new Error(`Scenario "${scenario.name}" needs a contract for Activity "${scenario.fault.activity}".`);
@@ -89,6 +93,7 @@ export async function loadConfig(filename: string): Promise<Config> {
   return {
     ...value,
     activities,
+    catalog,
     workflows: value.workflows && resolve(directory, value.workflows),
     fixtures: resolve(directory, value.fixtures),
   };
