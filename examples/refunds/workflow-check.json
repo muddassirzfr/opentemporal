@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "workflows": "./workflows.ts",
+  "fixtures": "./fixtures.mjs",
+  "activities": {
+    "issueRefund": {
+      "retry": { "maximumAttempts": 3, "initialIntervalMs": 100 },
+      "operationKey": "/0/refundId",
+      "idempotencyKey": "/0/idempotencyKey",
+      "uncertainOutcome": "deduplicate",
+      "recovery": null
+    },
+    "reserveInventory": {
+      "retry": { "maximumAttempts": 2 },
+      "operationKey": "/0/orderId",
+      "idempotencyKey": null,
+      "uncertainOutcome": "repeatable",
+      "recovery": null
+    },
+    "chargePayment": {
+      "retry": { "maximumAttempts": 2 },
+      "operationKey": "/0/orderId",
+      "idempotencyKey": "/0/idempotencyKey",
+      "uncertainOutcome": "deduplicate",
+      "recovery": {
+        "activity": "releaseInventory",
+        "operationKey": "/0/orderId"
+      }
+    },
+    "releaseInventory": {
+      "retry": { "maximumAttempts": 2 },
+      "operationKey": "/0/orderId",
+      "idempotencyKey": null,
+      "uncertainOutcome": "repeatable",
+      "recovery": null
+    }
+  },
+  "scenarios": [
+    {
+      "name": "Refund response times out after the provider issues the refund",
+      "workflow": "refundOrder",
+      "args": ["refund-123"],
+      "fault": {
+        "activity": "issueRefund",
+        "kind": "after-effect-timeout",
+        "type": "ProviderResponseTimeout"
+      },
+      "expect": { "status": "completed" }
+    },
+    {
+      "name": "Failed payment releases reserved inventory",
+      "workflow": "placeOrder",
+      "args": ["order-456"],
+      "fault": {
+        "activity": "chargePayment",
+        "kind": "permanent-failure",
+        "type": "PaymentDeclined"
+      },
+      "expect": { "status": "failed", "failureType": "PaymentDeclined" }
+    }
+  ]
+}
