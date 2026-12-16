@@ -1,0 +1,1 @@
+Given an order ID, reserve inventory for that order and then charge its payment. Complete without a result when the payment succeeds. If charging fails, including when the provider declines payment, release the inventory reservation for that same order and then surface the payment failure to the caller. If the reservation itself fails, propagate that failure without charging.

@@ -1,0 +1,1 @@
+Create a workflow named refundOrder with one refund ID input. It should start immediately but wait for a Temporal Signal called refundApproved from a human supervisor before it calls issueRefund. On success return the receipt and on failure propagate the error.

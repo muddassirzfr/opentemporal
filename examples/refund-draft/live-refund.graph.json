@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "workflows": {
+    "refundOrder": {
+      "start": "callIssueRefund",
+      "states": {
+        "callIssueRefund": {
+          "type": "activity",
+          "activity": "issueRefund",
+          "startToCloseTimeoutMs": 5000,
+          "args": [
+            {
+              "object": {
+                "refundId": {
+                  "input": 0
+                },
+                "idempotencyKey": {
+                  "input": 0,
+                  "prefix": "refund:"
+                }
+              }
+            }
+          ],
+          "onSuccess": "successReturn",
+          "onFailure": "failThrow"
+        },
+        "successReturn": {
+          "type": "return",
+          "value": "result"
+        },
+        "failThrow": {
+          "type": "throw"
+        }
+      }
+    }
+  }
+}

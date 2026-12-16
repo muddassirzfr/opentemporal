@@ -7,18 +7,23 @@
   "bin": {
     "temporal-workflow-checker": "dist/cli.js"
   },
-  "files": ["dist", "examples"],
+  "files": [
+    "dist",
+    "examples"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "demo": "npm run build --silent && node dist/cli.js check examples/refunds/workflow-check.json",
     "demo:graph": "npm run build --silent && node dist/cli.js check examples/refunds/workflow-check.json --graph examples/refunds/baseline.graph.json && node dist/cli.js check examples/refunds/workflow-check.json --graph examples/refunds/draft.graph.json",
     "test": "npm run build --silent && node --test test/*.test.mjs",
+    "test:live": "npm run build --silent && node --test test/draft-live.mjs",
     "prepack": "npm run build"
   },
   "engines": {
     "node": ">=22"
   },
   "dependencies": {
+    "@google/genai": "3.10.0",
     "@temporalio/activity": "1.28.0",
     "@temporalio/client": "1.28.0",
     "@temporalio/testing": "1.28.0",

@@ -20,6 +20,15 @@ const activity = z.strictObject({
   recovery: z.strictObject({ activity: name, operationKey: pointer }).nullable(),
 });
 
+const activityCatalog = z.strictObject({
+  version: z.literal(1),
+  activities: z.record(name, activity.extend({
+    description: name,
+    arguments: z.array(name),
+    returns: name,
+  })).refine((activities) => Object.keys(activities).length > 0, 'Declare at least one Activity'),
+});
+
 const scenario = z.strictObject({
   name,
   workflow: name,
@@ -39,33 +48,48 @@ const scenario = z.strictObject({
 
 const config = z.strictObject({
   version: z.literal(1),
-  workflows: name,
+  workflows: name.optional(),
   fixtures: name,
   taskQueue: name.default('workflow-check'),
-  activities: z.record(name, activity),
+  activities: z.record(name, activity).optional(),
+  activityCatalog: name.optional(),
   scenarios: z.array(scenario).min(1),
 }).superRefine((value, context) => {
+  if (Boolean(value.activities) === Boolean(value.activityCatalog)) {
+    context.addIssue({ code: 'custom', path: ['activities'], message: 'Declare activities or reference an activityCatalog' });
+  }
   const scenarioNames = new Set<string>();
   for (const [index, item] of value.scenarios.entries()) {
     if (scenarioNames.has(item.name)) {
       context.addIssue({ code: 'custom', path: ['scenarios', index, 'name'], message: 'Scenario name must be unique' });
     }
     scenarioNames.add(item.name);
-    if (!Object.hasOwn(value.activities, item.fault.activity)) {
-      context.addIssue({ code: 'custom', path: ['scenarios', index, 'fault', 'activity'], message: 'Declare a contract for this Activity' });
-    }
   }
 });
 
-export type Config = z.output<typeof config>;
+export type ActivityContracts = Record<string, z.output<typeof activity>>;
+export type ActivityCatalog = z.output<typeof activityCatalog>;
+export type Config = Omit<z.output<typeof config>, 'activities' | 'activityCatalog'> & { activities: ActivityContracts };
 export type Scenario = Config['scenarios'][number];
 
+export async function loadActivityCatalog(filename: string): Promise<ActivityCatalog> {
+  return activityCatalog.parse(JSON.parse(await readFile(filename, 'utf8')));
+}
+
 export async function loadConfig(filename: string): Promise<Config> {
-  const value = config.parse(JSON.parse(await readFile(filename, 'utf8')));
+  const { activityCatalog: catalogPath, activities: inlineActivities, ...value } =
+    config.parse(JSON.parse(await readFile(filename, 'utf8')));
   const directory = dirname(resolve(filename));
+  const activities = catalogPath ? (await loadActivityCatalog(resolve(directory, catalogPath))).activities : inlineActivities!;
+  for (const scenario of value.scenarios) {
+    if (!Object.hasOwn(activities, scenario.fault.activity)) {
+      throw new Error(`Scenario "${scenario.name}" needs a contract for Activity "${scenario.fault.activity}".`);
+    }
+  }
   return {
     ...value,
-    workflows: resolve(directory, value.workflows),
+    activities,
+    workflows: value.workflows && resolve(directory, value.workflows),
     fixtures: resolve(directory, value.fixtures),
   };
 }

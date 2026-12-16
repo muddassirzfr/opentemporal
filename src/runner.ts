@@ -43,13 +43,15 @@ async function findTemporalCli(): Promise<string | undefined> {
 }
 
 export async function runChecks(config: Config, compiledWorkflowPath?: string): Promise<ScenarioResult[]> {
+  const workflowsPath = compiledWorkflowPath ?? config.workflows;
+  if (!workflowsPath) throw new Error('Set workflows in the check file or provide --graph.');
   const { createFixture } = await import(pathToFileURL(config.fixtures).href);
   if (typeof createFixture !== 'function') throw new Error('The fixture module must export createFixture(scenario).');
 
   const logger = new DefaultLogger('ERROR');
   Runtime.install({ logger });
   const workflowBundle = await bundleWorkflowCode({
-    workflowsPath: await realpath(compiledWorkflowPath ?? config.workflows),
+    workflowsPath: await realpath(workflowsPath),
     logger,
     webpackConfigHook: (webpack) => {
       if (compiledWorkflowPath && webpack.resolve?.modules) {

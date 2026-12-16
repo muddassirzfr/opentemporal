@@ -36,15 +36,18 @@ export function createFixture(scenario) {
     },
     verify(outcome) {
       if (scenario.fault.activity === 'issueRefund') {
-        assert.ok(refundRequests.length >= 2, 'The simulated provider must receive the initial request and a retry.');
-        assert.ok(refundRequests.every(({ refundId, idempotencyKey }) =>
-          refundId === operationId && idempotencyKey === refundRequests[0].idempotencyKey && idempotencyKey),
-        'Refund requests must use the same non-empty idempotency key for the same refund.');
         assert.equal(issuedRefunds.length, 1, `Expected one provider refund; observed ${issuedRefunds.length}.`);
+        assert.equal(refundRequests.length, 2, 'The provider must receive the initial request and exactly one retry.');
+        const [initial, retry] = refundRequests;
+        assert.equal(initial.refundId, operationId, 'The initial request must use the supplied refund ID.');
+        assert.equal(retry.refundId, initial.refundId, 'The retry must use the same refund ID.');
+        assert.ok(typeof initial.idempotencyKey === 'string' && initial.idempotencyKey.trim(),
+          'The initial request must use a nonempty idempotency key.');
+        assert.equal(retry.idempotencyKey, initial.idempotencyKey, 'The retry must reuse the original idempotency key.');
         assert.deepEqual(outcome.result, issuedRefunds[0], 'The workflow must return the original provider refund.');
       } else {
-        assert.ok(reserved.includes(operationId), 'Inventory must have been reserved before payment failed.');
-        assert.ok(released.includes(operationId), 'The matching inventory reservation was never released.');
+        assert.deepEqual(reserved, [operationId], 'Inventory must have been reserved for the order before payment failed.');
+        assert.deepEqual(released, [operationId], 'Only the matching inventory reservation should be released.');
         assert.equal(reservations.size, 0, 'The failed payment left inventory reserved.');
         assert.equal(charges.size, 0, 'The failed payment unexpectedly charged the order.');
       }

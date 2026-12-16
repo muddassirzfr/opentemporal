@@ -1,0 +1,1 @@
+Create a workflow named refundOrder that takes a refund ID, calls issueRefund with its catalog key, and returns the receipt on success. We haven't decided whether an error after all the allowed attempts should be surfaced to the caller or should complete the workflow without a receipt.

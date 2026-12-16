@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "activities": {
+    "issueRefund": {
+      "description": "Issues a refund at the payment provider. A repeated request with the same idempotency key returns the original receipt. The provider may accept the refund before its response times out.",
+      "arguments": [
+        "One object with two required strings: refundId identifies the business operation, and idempotencyKey is the string refund: followed by refundId."
+      ],
+      "returns": "The provider's refund receipt, an object with providerRefundId.",
+      "retry": { "maximumAttempts": 3, "initialIntervalMs": 100 },
+      "operationKey": "/0/refundId",
+      "idempotencyKey": "/0/idempotencyKey",
+      "uncertainOutcome": "deduplicate",
+      "recovery": null
+    }
+  }
+}

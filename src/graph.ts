@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { Config } from './config.js';
+import type { ActivityContracts, Config } from './config.js';
 
 const name = z.string().min(1);
 const workflowName = name.regex(/^[A-Za-z_$][\w$]*$/, 'Use a valid TypeScript export name');
@@ -24,25 +24,33 @@ const state = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('throw') }),
 ]);
 const workflow = z.strictObject({ start: name, states: z.record(name, state) });
-const graph = z.strictObject({ version: z.literal(1), workflows: z.record(workflowName, workflow) });
+export const graphSchema = z.strictObject({
+  version: z.literal(1),
+  workflows: z.record(workflowName, workflow).refine((items) => Object.keys(items).length > 0, 'Declare at least one Workflow'),
+});
 type Workflow = z.infer<typeof workflow>;
 type Argument = z.infer<typeof argument>;
-type Graph = z.infer<typeof graph>;
+type Graph = z.infer<typeof graphSchema>;
+
+export function validateGraph(input: unknown, activities: ActivityContracts): Graph {
+  const source = graphSchema.parse(input);
+  for (const [name, definition] of Object.entries(source.workflows)) {
+    validateWorkflow(name, definition, activities);
+  }
+  return source;
+}
 
 export async function compileGraph(filename: string, config: Config): Promise<string> {
-  const source = graph.parse(JSON.parse(await readFile(filename, 'utf8')));
+  const source = validateGraph(JSON.parse(await readFile(filename, 'utf8')), config.activities);
   for (const scenario of config.scenarios) {
     if (!Object.hasOwn(source.workflows, scenario.workflow)) {
       throw new Error(`Graph is missing Workflow "${scenario.workflow}" required by scenario "${scenario.name}".`);
     }
   }
-  for (const [name, definition] of Object.entries(source.workflows)) {
-    validateWorkflow(name, definition, config);
-  }
   return emitModule(source, config);
 }
 
-function validateWorkflow(workflowName: string, workflow: Workflow, config: Config): void {
+function validateWorkflow(workflowName: string, workflow: Workflow, activities: ActivityContracts): void {
   const active = new Set<string>();
   const visited = new Map<string, Set<number>>();
   const report = (state: string, reason: string): never => {
@@ -67,7 +75,7 @@ function validateWorkflow(workflowName: string, workflow: Workflow, config: Conf
       report(id, 'A path reaches this state without an Activity failure to rethrow.');
     }
     if (state.type === 'activity') {
-      if (!Object.hasOwn(config.activities, state.activity)) {
+      if (!Object.hasOwn(activities, state.activity)) {
         report(id, `Activity "${state.activity}" has no contract.`);
       }
       active.add(id);

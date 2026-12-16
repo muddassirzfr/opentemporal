@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "activityCatalog": "./activity-catalog.json",
+  "fixtures": "../refunds/fixtures.mjs",
+  "scenarios": [
+    {
+      "name": "Refund response times out after the provider issues the refund",
+      "workflow": "refundOrder",
+      "args": ["refund-live-demo-123"],
+      "fault": {
+        "activity": "issueRefund",
+        "kind": "after-effect-timeout",
+        "type": "ProviderResponseTimeout"
+      },
+      "expect": { "status": "completed" }
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "activities": {
+    "reserveInventory": {
+      "description": "Reserves the order's inventory. Repeating the operation for the same order keeps the reservation in place.",
+      "arguments": ["One object with a required string orderId identifying the order to reserve."],
+      "returns": "No result.",
+      "retry": { "maximumAttempts": 2, "initialIntervalMs": 100 },
+      "operationKey": "/0/orderId",
+      "idempotencyKey": null,
+      "uncertainOutcome": "repeatable",
+      "recovery": null
+    },
+    "chargePayment": {
+      "description": "Charges the order's payment through the payment provider. The provider deduplicates repeated requests with the same key. A decline is an Activity failure.",
+      "arguments": ["One object with two required strings: orderId identifies the order, and idempotencyKey is charge: followed by orderId."],
+      "returns": "No result on success.",
+      "retry": { "maximumAttempts": 2, "initialIntervalMs": 100 },
+      "operationKey": "/0/orderId",
+      "idempotencyKey": "/0/idempotencyKey",
+      "uncertainOutcome": "deduplicate",
+      "recovery": { "activity": "releaseInventory", "operationKey": "/0/orderId" }
+    },
+    "releaseInventory": {
+      "description": "Releases the reservation belonging to the specified order. Repeating the release for the same order is safe.",
+      "arguments": ["One object with a required string orderId identifying the reservation to release."],
+      "returns": "No result.",
+      "retry": { "maximumAttempts": 2, "initialIntervalMs": 100 },
+      "operationKey": "/0/orderId",
+      "idempotencyKey": null,
+      "uncertainOutcome": "repeatable",
+      "recovery": null
+    }
+  }
+}

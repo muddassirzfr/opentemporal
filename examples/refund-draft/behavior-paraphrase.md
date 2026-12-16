@@ -1,0 +1,1 @@
+Take a refund request ID and send the refund to the payment provider. Return its receipt. The provider might complete the refund and then fail to send a response before the timeout. Try again in that case without refunding the customer a second time.
